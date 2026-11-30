@@ -390,8 +390,6 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <button class="btn btn-p home-tile" onclick="goSetup()">+ Nuova partita</button>
     <button class="btn btn-s home-tile" onclick="showHistory()">📋 Storico partite</button>
   </div>
-
-  <button id="btn-utility" class="btn btn-s btn-full" style="margin-top:32px;font-size:.82rem;">🔄 Aggiorna app</button>
 </div>
 
 <!-- ═══ HISTORY ══════════════════════════════════════════════════════════ -->
@@ -400,6 +398,7 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <button class="btn-ico btn" onclick="showV('home')">←</button>
     <h2>Storico partite</h2>
   </div>
+  <button id="btn-utility" class="btn btn-s btn-full" style="margin-bottom:12px;font-size:.82rem;">🔄 Aggiorna app</button>
   <div id="hist-card" class="card">
     <div class="empty">Nessuna partita salvata</div>
   </div>
@@ -464,13 +463,33 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <button class="btn-ico btn" onclick="backFromTable()">←</button>
     <h2>Tavolo di gioco</h2>
   </div>
-  <div class="card stack gap12" style="margin-bottom:14px;">
-    <p style="font-size:.82rem;color:var(--fg-2);line-height:1.45;">Tocca un giocatore per impostarlo come mazziere, poi toccane un altro per scambiare la posizione. <strong>Tocca il centro del tavolo</strong> per estrarre il mazziere a caso.</p>
+  <div class="card stack gap12" style="margin-bottom:14px;position:relative;">
     <svg id="table-svg" viewBox="0 0 300 200"></svg>
     <div style="font-size:.75rem;text-align:center;color:var(--fg-3);margin-top:2px;margin-bottom:2px;">
-      Tocca il tavolo per sorteggiare il mazziere · Tocca un giocatore per sceglierlo
+      Tocca il tavolo per sorteggiare il mazziere · Tocca un giocatore per le opzioni
     </div>
     <div id="table-sel-info" style="font-size:.82rem;text-align:center;color:var(--fg-2);min-height:1.3em;"></div>
+
+    <!-- Popup contestuale giocatore -->
+    <div id="seat-popup" style="display:none;position:absolute;z-index:200;
+      background:var(--surface);border:1.5px solid var(--border);border-radius:var(--radius);
+      box-shadow:0 4px 20px rgba(0,0,0,.18);padding:6px 0;min-width:200px;">
+      <div id="seat-popup-name" style="font-size:.75rem;font-weight:700;text-transform:uppercase;
+        letter-spacing:.06em;color:var(--fg-3);padding:6px 16px 4px;border-bottom:1px solid var(--border);
+        margin-bottom:4px;"></div>
+      <button onclick="_seatAction('dealer')" style="display:block;width:100%;text-align:left;
+        background:none;border:none;padding:10px 16px;font-size:.9rem;cursor:pointer;color:var(--fg);">
+        👑 Imposta come mazziere
+      </button>
+      <button id="seat-popup-swap" onclick="_seatAction('swap')" style="display:block;width:100%;text-align:left;
+        background:none;border:none;padding:10px 16px;font-size:.9rem;cursor:pointer;color:var(--fg);">
+        🔄 Scambia posizione…
+      </button>
+      <button onclick="_seatAction('cancel')" style="display:block;width:100%;text-align:left;
+        background:none;border:none;padding:10px 16px;font-size:.9rem;cursor:pointer;color:var(--fg-3);">
+        ✕ Annulla
+      </button>
+    </div>
   </div>
   <button id="btn-go-game" class="btn btn-p btn-full" onclick="goFromTableToGame()">Inizia partita →</button>
 </div>
@@ -1384,11 +1403,14 @@ function refreshNameDrop(inp, drop) {
 }
 
 // ── Table view ────────────────────────────────────────────────────────────────
-let tableSelected = null;
+let tableSelected = null;   // indice giocatore in attesa di scambio (dopo aver scelto "Scambia")
+let _seatPopupIdx = null;   // indice giocatore per cui è aperto il popup
 let resumingGame = false;
 
 function renderTableView() {
   tableSelected = null;
+  _seatPopupIdx = null;
+  _closeSeatPopup();
   _wheelSpinning = false;
   // Se si riprende una partita, la freccia punta già al mazziere salvato;
   // se è nuova, resettiamo così la freccia parte dal dealer di default (indice 0)
@@ -1766,36 +1788,109 @@ function spinWheel() {
 }
 
 function handleSeatTap(idx) {
-  if (tableSelected === null) {
-    // Primo tocco: imposta subito come mazziere, freccia si sposta su di lui
-    tableSelected = idx;
+  // Se siamo in modalità scambio, tap su un compagno di squadra esegue lo scambio
+  if (tableSelected !== null) {
+    if (idx === tableSelected) {
+      // Tap sullo stesso: annulla scambio
+      tableSelected = null;
+      drawTableSVG();
+      updateTableUI();
+    } else if (G.players[idx].team === G.players[tableSelected].team) {
+      // Compagno di squadra: esegui scambio
+      const a = tableSelected, b = idx;
+      [G.players[a], G.players[b]] = [G.players[b], G.players[a]];
+      if (G.dealer === a) G.dealer = b;
+      else if (G.dealer === b) G.dealer = a;
+      _wheelAngle = null;
+      tableSelected = null;
+      drawTableSVG();
+      updateTableUI();
+    } else {
+      // Tap su giocatore di altra squadra in modalità scambio: ignora (mostra info)
+      updateTableUI();
+    }
+    return;
+  }
+
+  // Nessuna modalità attiva: apri popup
+  _openSeatPopup(idx);
+}
+
+function _openSeatPopup(idx) {
+  _seatPopupIdx = idx;
+  const popup = document.getElementById('seat-popup');
+  const nameEl = document.getElementById('seat-popup-name');
+  const swapBtn = document.getElementById('seat-popup-swap');
+  if (!popup) return;
+
+  nameEl.textContent = G.players[idx].name;
+
+  // Mostra "Scambia" solo se esiste almeno un compagno di squadra
+  const hasTeammate = G.players.some((p, i) => i !== idx && p.team === G.players[idx].team);
+  swapBtn.style.display = hasTeammate ? 'block' : 'none';
+
+  // Posiziona il popup vicino all'SVG, centrato orizzontalmente
+  const svg = document.getElementById('table-svg');
+  const card = svg ? svg.closest('.card') : null;
+  if (card) {
+    const svgRect = svg.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    popup.style.left = Math.max(0, (svgRect.width - 220) / 2) + 'px';
+    popup.style.top = (svgRect.bottom - cardRect.top + 6) + 'px';
+  }
+  popup.style.display = 'block';
+
+  // Chiudi cliccando fuori
+  setTimeout(() => {
+    document.addEventListener('click', _closeSeatPopupOutside, { once: true, capture: true });
+  }, 0);
+}
+
+function _closeSeatPopupOutside(e) {
+  const popup = document.getElementById('seat-popup');
+  if (popup && !popup.contains(e.target)) {
+    _closeSeatPopup();
+  }
+}
+
+function _closeSeatPopup() {
+  const popup = document.getElementById('seat-popup');
+  if (popup) popup.style.display = 'none';
+  _seatPopupIdx = null;
+  document.removeEventListener('click', _closeSeatPopupOutside, true);
+}
+
+function _seatAction(action) {
+  const idx = _seatPopupIdx;
+  _closeSeatPopup();
+  if (idx === null || !G) return;
+
+  if (action === 'dealer') {
     G.dealer = idx;
     _wheelAngle = null;
-  } else if (tableSelected === idx) {
-    // Secondo tocco sullo stesso: deseleziona
     tableSelected = null;
-  } else {
-    // Tocco su un secondo giocatore diverso: scambia posizioni
-    const a = tableSelected, b = idx;
-    [G.players[a], G.players[b]] = [G.players[b], G.players[a]];
-    if (G.dealer === a) G.dealer = b;
-    else if (G.dealer === b) G.dealer = a;
-    _wheelAngle = null;
-    tableSelected = null;
+    drawTableSVG();
+    updateTableUI();
+  } else if (action === 'swap') {
+    // Entra in modalità scambio: evidenzia il giocatore selezionato
+    tableSelected = idx;
+    drawTableSVG();
+    updateTableUI();
   }
-  drawTableSVG();
-  updateTableUI();
+  // 'cancel': non fare nulla
 }
 
 function updateTableUI() {
   const info = document.getElementById('table-sel-info');
   if (!info) return;
-  if (tableSelected === null) {
-    const p = G && G.players && G.dealer != null ? G.players[G.dealer] : null;
-    info.textContent = p ? '👑 Mazziere: ' + p.name + ' — tocca un altro per cambiare' : 'Tocca un giocatore per impostarlo come mazziere';
-  } else {
+  if (tableSelected !== null) {
     const p = G.players[tableSelected];
-    info.textContent = '👑 ' + p.name + ' è il mazziere — tocca un altro per scambiare posizione';
+    const team = p.team;
+    const teammates = G.players.filter((pl, i) => i !== tableSelected && pl.team === team).map(pl => pl.name).join(', ');
+    info.textContent = '🔄 ' + p.name + ': tocca un compagno (' + teammates + ') per scambiare — o tocca di nuovo per annullare';
+  } else {
+    const p = G && G.players && G.dealer != null ? G.players[G.dealer] : null;
+    info.textContent = p ? '👑 Mazziere: ' + p.name : 'Tocca un giocatore per le opzioni';
   }
 }
 
@@ -1898,6 +1993,27 @@ if ('serviceWorker' in navigator) {
     });
   });
 }
+
+// ── Controllo versione tramite sw.js ─────────────────────────────────────────
+// Legge sw.js direttamente dalla rete (bypassando la cache) ed estrae il numero
+// di versione dalla stringa CACHE. Se diverso dalla versione installata → giallo.
+(function checkAppVersion() {
+  fetch('./sw.js?v=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.text())
+    .then(text => {
+      const m = text.match(/CACHE\s*=\s*['"]burraco-v(\d+)['"]/);
+      if (!m) return;
+      const remoteV = parseInt(m[1], 10);
+      // Legge la versione installata dalla cache attiva del SW
+      caches.keys().then(keys => {
+        const installed = keys.find(k => k.startsWith('burraco-v'));
+        if (!installed) return;
+        const localV = parseInt(installed.replace('burraco-v', ''), 10);
+        if (remoteV !== localV) setUtility('update');
+      }).catch(() => {});
+    })
+    .catch(() => {});
+})();
 
 // ── Install prompt (Android/Chrome) ──────────────────────────────────────────
 window.addEventListener('beforeinstallprompt', e => {
