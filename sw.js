@@ -1,4 +1,4 @@
-const CACHE = 'burraco-v32';
+const CACHE = 'burraco-v33';
 const FILES = [
   '/punteggio_burraco/burraco.html',
   '/punteggio_burraco/manifest.json',

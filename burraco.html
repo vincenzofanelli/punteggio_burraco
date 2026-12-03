@@ -610,11 +610,11 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
         <div class="hand-inp-team" id="m-na">Sq. A</div>
         <div class="field">
           <label>Punti base</label>
-          <input type="number" id="m-ba" inputmode="numeric" placeholder="0" oninput="updTotal()">
+          <input type="number" id="m-ba" inputmode="numeric" placeholder="0" step="100" oninput="updTotal()">
         </div>
         <div class="field">
           <label>Punti carte</label>
-          <input type="number" id="m-ca" inputmode="numeric" placeholder="0" oninput="updTotal()">
+          <input type="number" id="m-ca" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()">
         </div>
         <div class="hand-total-row">
           <span class="label">Totale</span>
@@ -629,11 +629,11 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
         <div class="hand-inp-team" id="m-nb">Sq. B</div>
         <div class="field">
           <label>Punti base</label>
-          <input type="number" id="m-bb" inputmode="numeric" placeholder="0" oninput="updTotal()">
+          <input type="number" id="m-bb" inputmode="numeric" placeholder="0" step="100" oninput="updTotal()">
         </div>
         <div class="field">
           <label>Punti carte</label>
-          <input type="number" id="m-cb" inputmode="numeric" placeholder="0" oninput="updTotal()">
+          <input type="number" id="m-cb" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()">
         </div>
         <div class="hand-total-row">
           <span class="label">Totale</span>
@@ -993,6 +993,15 @@ function submitHand() {
   const cA = parseInt(document.getElementById('m-ca').value) || 0;
   const bB = parseInt(document.getElementById('m-bb').value) || 0;
   const cB = parseInt(document.getElementById('m-cb').value) || 0;
+
+  // Valida multipli
+  const errors = [];
+  if (bA !== 0 && bA % 100 !== 0) errors.push('Punti base A: deve essere multiplo di 100 (es. 300, -200)');
+  if (bB !== 0 && bB % 100 !== 0) errors.push('Punti base B: deve essere multiplo di 100 (es. 300, -200)');
+  if (cA !== 0 && cA % 5 !== 0)   errors.push('Punti carte A: deve essere multiplo di 5 (es. 45, -15)');
+  if (cB !== 0 && cB % 5 !== 0)   errors.push('Punti carte B: deve essere multiplo di 5 (es. 45, -15)');
+  if (errors.length) { alert(errors.join('\n')); return; }
+
   const a = bA + cA, b = bB + cB;
 
   if (editHandIdx >= 0) {
