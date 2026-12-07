@@ -2255,6 +2255,13 @@ if ('serviceWorker' in navigator) {
       if (document.visibilityState === 'visible') reg.update();
     });
   });
+
+  // Con skipWaiting automatico nel SW, quando il controller cambia
+  // significa che il nuovo SW è attivo: ricarica per usare i file aggiornati
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!refreshing) { refreshing = true; location.reload(); }
+  });
 }
 
 // ── Controllo versione tramite sw.js ─────────────────────────────────────────
