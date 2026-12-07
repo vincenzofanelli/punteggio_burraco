@@ -2198,7 +2198,7 @@ let deferredPrompt = null;
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches
                   || navigator.standalone === true;
 
-function setUtility(mode) {
+function setUtility(mode, localV, remoteV) {
   const btn = document.getElementById('btn-utility');
   if (!btn) return;
   btn.classList.remove('btn-s', 'btn-warn');
@@ -2209,7 +2209,8 @@ function setUtility(mode) {
       btn.classList.add('btn-warn');
       break;
     case 'update':
-      btn.textContent = '🔄 Aggiornamento disponibile — tocca per installare';
+      btn.textContent = '🔄 Aggiornamento disponibile — tocca per installare'
+        + (remoteV ? ' (v' + remoteV + ')' : '');
       btn.onclick = aggiornaApp;
       btn.classList.add('btn-warn');
       break;
@@ -2220,7 +2221,7 @@ function setUtility(mode) {
       setTimeout(() => setUtility('ok'), 3000);
       break;
     default:
-      btn.textContent = '🔄 Aggiorna app';
+      btn.textContent = '🔄 Aggiorna app' + (localV ? ' · v' + localV : '');
       btn.onclick = aggiornaApp;
       btn.classList.add('btn-s');
   }
@@ -2228,14 +2229,15 @@ function setUtility(mode) {
 
 // ── Service Worker ────────────────────────────────────────────────────────────
 function aggiornaApp() {
-  navigator.serviceWorker.getRegistrations()
-    .then(regs => {
-      regs.forEach(r => { if (r.waiting) r.waiting.postMessage('skipWaiting'); });
-      return Promise.all(regs.map(r => r.unregister()));
-    })
-    .then(() => caches.keys())
-    .then(keys => Promise.all(keys.map(k => caches.delete(k))))
-    .then(() => location.reload());
+  const doReload = () => location.reload(true);
+  if ('caches' in window) {
+    caches.keys()
+      .then(keys => Promise.all(keys.map(k => caches.delete(k))))
+      .then(doReload)
+      .catch(doReload);
+  } else {
+    doReload();
+  }
 }
 
 if ('serviceWorker' in navigator) {
@@ -2279,10 +2281,11 @@ if ('serviceWorker' in navigator) {
         const installed = keys.find(k => k.startsWith('burraco-v'));
         if (!installed) return;
         const localV = parseInt(installed.replace('burraco-v', ''), 10);
-        if (remoteV !== localV) setUtility('update');
-      }).catch(() => {});
+        if (remoteV !== localV) setUtility('update', localV, remoteV);
+        else setUtility('ok', localV);
+      }).catch(() => setUtility('ok'));
     })
-    .catch(() => {});
+    .catch(() => setUtility('ok'));
 })();
 
 // ── Install prompt (Android/Chrome) ──────────────────────────────────────────
@@ -2338,7 +2341,7 @@ function handleRestoreFile(input) {
   input.value = ''; // reset per poter selezionare lo stesso file di nuovo
 }
 
-setUtility('ok');
+// setUtility('ok') viene chiamato solo se checkAppVersion non trova aggiornamenti
 renderBackupBar();
 </script>
 
