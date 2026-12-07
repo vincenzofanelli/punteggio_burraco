@@ -585,6 +585,11 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <h2>Fine gara</h2>
   </div>
 
+  <div style="display:flex;gap:8px;margin-bottom:12px;">
+    <button class="btn btn-p" style="flex:1;" onclick="finishGame()">✓ Salva</button>
+    <button class="btn btn-s" style="flex:1;" onclick="startRematch()" id="btn-rematch">🔁 Rivincita</button>
+  </div>
+
   <div class="stack gap12">
     <div class="score-grid">
       <div class="tile tile-a">
@@ -624,8 +629,6 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
       <div id="r-hands"></div>
     </div>
 
-    <button class="btn btn-p btn-full" onclick="finishGame()">Salva e torna alla home</button>
-    <button class="btn btn-s btn-full" onclick="startRematch()" id="btn-rematch" style="margin-top:4px;">🔁 Rivincita</button>
   </div>
 </div>
 
