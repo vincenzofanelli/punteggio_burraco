@@ -249,6 +249,7 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .modal {
   background: var(--surface); border-radius: var(--radius);
   padding: 20px; width: 100%; max-width: 500px;
+  max-height: 85vh; overflow-y: auto;
 }
 .modal h2 { margin-bottom: 16px; }
 
@@ -801,13 +802,9 @@ function startGame() {
 
   if (errEl) errEl.style.display = 'none';
 
-  // Auto-generate team names from initials
-  const nA = pA.length === 1
-    ? pA[0]
-    : pA.map(n => n.charAt(0).toUpperCase()).join('-');
-  const nB = pB.length === 1
-    ? pB[0]
-    : pB.map(n => n.charAt(0).toUpperCase()).join('-');
+  // Nome squadra: nome completo di ogni giocatore separato da trattino
+  const nA = pA.join('-');
+  const nB = pB.join('-');
 
   // Se c'è una partita in corso, sospendila prima di iniziarne una nuova
   if (G) {
