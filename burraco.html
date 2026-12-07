@@ -2270,20 +2270,35 @@ if ('serviceWorker' in navigator) {
 // Legge sw.js direttamente dalla rete (bypassando la cache) ed estrae il numero
 // di versione dalla stringa CACHE. Se diverso dalla versione installata → giallo.
 (function checkAppVersion() {
+  // Versione locale: prima dalla cache SW, poi dal nome del SW attivo
+  function getLocalVersion() {
+    return caches.keys().then(keys => {
+      const installed = keys.find(k => k.startsWith('burraco-v'));
+      if (installed) return parseInt(installed.replace('burraco-v', ''), 10);
+      // Fallback: legge la versione dal SW corrente via postMessage
+      return new Promise(resolve => {
+        if (!navigator.serviceWorker || !navigator.serviceWorker.controller) {
+          resolve(null); return;
+        }
+        const ch = new MessageChannel();
+        ch.port1.onmessage = e => resolve(e.data && e.data.version ? e.data.version : null);
+        navigator.serviceWorker.controller.postMessage({ type: 'getVersion' }, [ch.port2]);
+        setTimeout(() => resolve(null), 1000);
+      });
+    }).catch(() => null);
+  }
+
   fetch('./sw.js?v=' + Date.now(), { cache: 'no-store' })
     .then(r => r.text())
     .then(text => {
       const m = text.match(/CACHE\s*=\s*['"]burraco-v(\d+)['"]/);
-      if (!m) return;
+      if (!m) { setUtility('ok'); return; }
       const remoteV = parseInt(m[1], 10);
-      // Legge la versione installata dalla cache attiva del SW
-      caches.keys().then(keys => {
-        const installed = keys.find(k => k.startsWith('burraco-v'));
-        if (!installed) return;
-        const localV = parseInt(installed.replace('burraco-v', ''), 10);
+      getLocalVersion().then(localV => {
+        if (localV === null) { setUtility('ok', remoteV); return; }
         if (remoteV !== localV) setUtility('update', localV, remoteV);
         else setUtility('ok', localV);
-      }).catch(() => setUtility('ok'));
+      });
     })
     .catch(() => setUtility('ok'));
 })();

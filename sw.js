@@ -30,4 +30,8 @@ self.addEventListener('fetch', e => {
 
 self.addEventListener('message', e => {
   if (e.data === 'skipWaiting') self.skipWaiting();
+  if (e.data && e.data.type === 'getVersion') {
+    const v = parseInt(CACHE.replace('burraco-v', ''), 10);
+    e.ports[0].postMessage({ version: v });
+  }
 });
