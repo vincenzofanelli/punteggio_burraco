@@ -87,7 +87,7 @@ body {
 }
 
 /* ── Views ─────────────────────────────────── */
-.view { display: none; max-width: 500px; margin: 0 auto; padding-bottom: 80px; }
+.view { display: none; max-width: 500px; margin: 0 auto; padding-bottom: 120px; }
 .view.active { display: block; }
 
 /* ── Backup bar ─────────────────────────────── */
@@ -1194,16 +1194,25 @@ function _playVictorySound() {
   const ctx = _getAudio();
   if (!ctx) return;
   if (ctx.state === 'suspended') ctx.resume();
-  // Melodia: do-mi-sol-do (arpeggio ascendente) + accordo finale
+  // Melodia festosa ~4 secondi: arpeggio + fanfara + accordo finale
   const notes = [
-    { f: 523.25, t: 0.00, d: 0.18 },  // Do5
-    { f: 659.25, t: 0.16, d: 0.18 },  // Mi5
-    { f: 783.99, t: 0.32, d: 0.18 },  // Sol5
-    { f: 1046.5, t: 0.48, d: 0.35 },  // Do6
-    // Accordo finale (Do+Mi+Sol insieme)
-    { f: 523.25, t: 0.72, d: 0.7 },
-    { f: 659.25, t: 0.72, d: 0.7 },
-    { f: 783.99, t: 0.72, d: 0.7 },
+    // Arpeggio ascendente
+    { f: 523.25, t: 0.00, d: 0.15 },  // Do5
+    { f: 659.25, t: 0.14, d: 0.15 },  // Mi5
+    { f: 783.99, t: 0.28, d: 0.15 },  // Sol5
+    { f: 1046.5, t: 0.42, d: 0.25 },  // Do6
+    // Fanfara
+    { f: 783.99, t: 0.70, d: 0.15 },  // Sol5
+    { f: 880.00, t: 0.86, d: 0.15 },  // La5
+    { f: 783.99, t: 1.02, d: 0.15 },  // Sol5
+    { f: 659.25, t: 1.18, d: 0.30 },  // Mi5
+    { f: 783.99, t: 1.50, d: 0.15 },  // Sol5
+    { f: 1046.5, t: 1.66, d: 0.40 },  // Do6
+    // Pausa + accordo finale lungo
+    { f: 523.25, t: 2.20, d: 1.5 },   // Do5
+    { f: 659.25, t: 2.20, d: 1.5 },   // Mi5
+    { f: 783.99, t: 2.20, d: 1.5 },   // Sol5
+    { f: 1046.5, t: 2.20, d: 1.5 },   // Do6
   ];
   notes.forEach(({ f, t, d }) => {
     const osc  = ctx.createOscillator();
@@ -1248,7 +1257,7 @@ function _launchConfetti() {
   }));
 
   const startTime = performance.now();
-  const duration  = 4800;
+  const duration  = 5000;
 
   function draw(now) {
     const elapsed = now - startTime;
@@ -1260,9 +1269,9 @@ function _launchConfetti() {
       p.x   += p.vx;
       p.y   += p.vy;
       p.rot += p.rotSpeed;
-      p.vy  += 0.06; // gravità
-      // Fade out nell'ultimo 30%
-      if (progress > 0.7) p.alpha = Math.max(0, 1 - (progress - 0.7) / 0.3);
+      p.vy  += 0.03; // gravità ridotta per durare di più
+      // Fade out nell'ultimo 25%
+      if (progress > 0.75) p.alpha = Math.max(0, 1 - (progress - 0.75) / 0.25);
 
       if (p.y < canvas.height + 20) alive = true;
 
@@ -2283,7 +2292,7 @@ if ('serviceWorker' in navigator) {
         const ch = new MessageChannel();
         ch.port1.onmessage = e => resolve(e.data && e.data.version ? e.data.version : null);
         navigator.serviceWorker.controller.postMessage({ type: 'getVersion' }, [ch.port2]);
-        setTimeout(() => resolve(null), 1000);
+        setTimeout(() => resolve(null), 2000);
       });
     }).catch(() => null);
   }
