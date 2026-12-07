@@ -508,10 +508,12 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <button class="btn btn-sm btn-s" onclick="endGame()">Fine gara</button>
   </div>
 
-  <div id="g-dealer-bar" class="banner" style="margin-bottom:12px;text-align:center;" hidden>
+  <div id="g-dealer-bar" class="banner" style="margin-bottom:12px;text-align:center;cursor:pointer;" hidden
+       onclick="openTableFromGame()" title="Tocca per modificare posizioni e mazziere">
     <div style="display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:3px;">
       <span style="font-size:1.9rem;line-height:1;">👑</span>
       <span style="font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--fg-2);">Mazziere</span>
+      <span style="font-size:.7rem;color:var(--fg-3);margin-left:4px;">✎</span>
     </div>
     <div id="g-dealer-name" style="font-size:1.15rem;font-weight:700;"></div>
   </div>
@@ -1456,11 +1458,11 @@ function drawTableSVG() {
   const rx = baseRx, ry = baseRy;
 
   // Raggio cerchio giocatore: si riduce se ci sono molti giocatori
-  const cr = n <= 4 ? 32 : n <= 6 ? 28 : 24;
+  const cr = n <= 4 ? 36 : n <= 6 ? 31 : 26;
   // Font name size
-  const fnSz = n <= 4 ? 15 : n <= 6 ? 13 : 11;
-  // Max chars nel nome
-  const maxCh = n <= 4 ? 10 : n <= 6 ? 9 : 7;
+  const fnSz = n <= 4 ? 13 : n <= 6 ? 11 : 9;
+  // Max chars nel nome (su due righe)
+  const maxCh = n <= 4 ? 9 : n <= 6 ? 8 : 6;
 
   function mkEl(tag, attrs) {
     const e = document.createElementNS(ns, tag);
@@ -1573,20 +1575,39 @@ function drawTableSVG() {
       }));
     }
 
-    const nameShort = player.name.length > maxCh ? player.name.slice(0, maxCh - 1) + '…' : player.name;
-    g.appendChild(mkTxt(nameShort, {
-      'text-anchor': 'middle', 'dominant-baseline': 'middle', y: -2,
+    // Nome su due righe se supera maxCh
+    const fullName = player.name;
+    const line1 = fullName.length > maxCh
+      ? fullName.slice(0, maxCh)
+      : fullName;
+    const line2 = fullName.length > maxCh
+      ? (fullName.slice(maxCh).length > maxCh ? fullName.slice(maxCh, maxCh * 2 - 1) + '…' : fullName.slice(maxCh))
+      : null;
+    const lineH = fnSz + 1;
+    const y1 = line2 ? -(lineH / 2) : 0;
+
+    g.appendChild(mkTxt(line1, {
+      'text-anchor': 'middle', 'dominant-baseline': 'middle', y: y1,
       'font-size': fnSz, 'font-family': 'system-ui,sans-serif',
       fill: isDealer ? '#7a4f00' : '#1a1a1a',
-      'font-weight': isDealer ? 700 : 500,
+      'font-weight': isDealer ? 700 : 600,
       'pointer-events': 'none'
     }));
+    if (line2) {
+      g.appendChild(mkTxt(line2, {
+        'text-anchor': 'middle', 'dominant-baseline': 'middle', y: y1 + lineH,
+        'font-size': fnSz, 'font-family': 'system-ui,sans-serif',
+        fill: isDealer ? '#7a4f00' : '#1a1a1a',
+        'font-weight': isDealer ? 700 : 600,
+        'pointer-events': 'none'
+      }));
+    }
 
-    g.appendChild(mkTxt(player.team, {
-      'text-anchor': 'middle', y: cr - 10,
-      'font-size': 7, 'font-family': 'system-ui,sans-serif',
-      fill: isDealer ? '#b8820a' : teamClr,
-      'font-weight': 700, 'pointer-events': 'none'
+    // Pallino squadra in basso al cerchio (sostituisce la letterina A/B)
+    g.appendChild(mkEl('circle', {
+      cx: 0, cy: cr - 8, r: 4,
+      fill: isDealer ? '#c8970a' : teamClr,
+      'pointer-events': 'none'
     }));
 
     const hit = mkEl('circle', { r: cr + 4, fill: 'rgba(0,0,0,.001)', style: 'cursor:pointer' });
@@ -1905,8 +1926,24 @@ function updateTableUI() {
   }
 }
 
+let _tableFromGame = false; // true quando si apre il tavolo da una partita in corso
+
+function openTableFromGame() {
+  _tableFromGame = true;
+  resumingGame = true;
+  renderTableView();
+  const goBtn = document.getElementById('btn-go-game');
+  if (goBtn) goBtn.textContent = 'Conferma posizioni →';
+  showV('table');
+}
+
 function backFromTable() {
-  if (resumingGame) {
+  if (_tableFromGame) {
+    _tableFromGame = false;
+    resumingGame = false;
+    renderGame();
+    showV('game');
+  } else if (resumingGame) {
     resumingGame = false;
     showV('home');
   } else {
@@ -1915,8 +1952,9 @@ function backFromTable() {
 }
 
 function goFromTableToGame() {
+  _tableFromGame = false;
   resumingGame = false;
-  save(); // now save, with seating and dealer confirmed
+  save();
   renderGame();
   showV('game');
 }
