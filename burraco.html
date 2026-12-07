@@ -113,6 +113,23 @@ body {
   white-space: nowrap;
 }
 
+/* ── Banner partite non backuppate ─────────── */
+#unbacked-banner {
+  display: none; margin-bottom: 12px;
+  background: var(--warn-bg); border: 1.5px solid var(--warn-bdr);
+  border-radius: var(--radius); padding: 12px 14px;
+}
+#unbacked-banner .ub-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+#unbacked-banner .ub-text { font-size: .82rem; color: var(--warn); line-height: 1.4; }
+#unbacked-banner .ub-text strong { display: block; font-size: .875rem; }
+#unbacked-banner .ub-btn {
+  flex-shrink: 0; padding: 6px 14px; font-size: .8rem; font-weight: 600;
+  border-radius: var(--radius-s); border: 1.5px solid var(--warn-bdr);
+  background: var(--warn-bg); color: var(--warn); cursor: pointer; white-space: nowrap;
+}
+
 /* ── Typography ────────────────────────────── */
 h1 { font-size: 1.8rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 h2 { font-size: 1.15rem; font-weight: 700; }
@@ -385,6 +402,15 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     " title="Chiudi">✕</button>
   </div>
 
+  <div id="unbacked-banner">
+    <div class="ub-row">
+      <div class="ub-text">
+        <strong id="ub-title">Partite non salvate</strong>
+        <span id="ub-desc">Fai un backup per non perdere i dati.</span>
+      </div>
+      <button class="ub-btn" onclick="doBackup()">💾 Backup ora</button>
+    </div>
+  </div>
   <div id="home-active-game" style="display:none;margin-bottom:12px;"></div>
 
   <div class="home-tile-wrap mt8">
@@ -599,6 +625,7 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     </div>
 
     <button class="btn btn-p btn-full" onclick="finishGame()">Salva e torna alla home</button>
+    <button class="btn btn-s btn-full" onclick="startRematch()" id="btn-rematch" style="margin-top:4px;">🔁 Rivincita</button>
   </div>
 </div>
 
@@ -1065,6 +1092,8 @@ function endGame() {
   });
 
   showV('results');
+  // Celebrazione solo se c'è un vincitore (non in caso di pari)
+  if (wA || wB) setTimeout(celebrateVictory, 400);
 }
 
 function trimHistory() {
@@ -1098,8 +1127,161 @@ function finishGame() {
   trimHistory();
   G = null;
   save();
+  _incUnbacked();
   renderHome();
   showV('home');
+}
+
+// ── Rivincita ─────────────────────────────────────────────────────────────────
+function startRematch() {
+  if (!G) return;
+  // Salva la partita corrente nello storico (come finishGame)
+  const [vA, vB] = calcVP(G.totA, G.totB);
+  H.unshift({
+    startedAt: G.startedAt,
+    date: new Date().toISOString(),
+    suspended: false,
+    nA: G.nA, nB: G.nB,
+    playersA: G.playersA || [],
+    playersB: G.playersB || [],
+    players: G.players || [],
+    dealer: G.dealer ?? 0,
+    playersPerTeam: G.playersPerTeam || 1,
+    mode: G.mode, tScore: G.tScore, tHands: G.tHands,
+    hands: G.hands,
+    tA: G.totA, tB: G.totB,
+    vpA: vA, vpB: vB,
+    n: G.hands.length
+  });
+  trimHistory();
+  _incUnbacked();
+
+  // Nuova partita: stesse squadre, stesso criterio, mazziere avanza di 1
+  const prevG = G;
+  const nextDealer = (prevG.dealer + 1) % prevG.players.length;
+  G = {
+    startedAt: new Date().toISOString(),
+    nA: prevG.nA, nB: prevG.nB,
+    playersA: prevG.playersA,
+    playersB: prevG.playersB,
+    players: prevG.players.slice(), // copia l'ordine al tavolo
+    dealer: nextDealer,
+    playersPerTeam: prevG.playersPerTeam,
+    mode: prevG.mode,
+    tScore: prevG.tScore,
+    tHands: prevG.tHands,
+    hands: [],
+    totA: 0, totB: 0
+  };
+  save();
+
+  // Vai al tavolo: il mazziere è già impostato, ma si può sorteggiare
+  _tableFromGame = false;
+  resumingGame = false;
+  renderTableView();
+  const goBtn = document.getElementById('btn-go-game');
+  if (goBtn) goBtn.textContent = 'Inizia rivincita →';
+  showV('table');
+}
+
+// ── Vittoria: coriandoli + musica ─────────────────────────────────────────────
+function celebrateVictory() {
+  _playVictorySound();
+  _launchConfetti();
+}
+
+function _playVictorySound() {
+  const ctx = _getAudio();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') ctx.resume();
+  // Melodia: do-mi-sol-do (arpeggio ascendente) + accordo finale
+  const notes = [
+    { f: 523.25, t: 0.00, d: 0.18 },  // Do5
+    { f: 659.25, t: 0.16, d: 0.18 },  // Mi5
+    { f: 783.99, t: 0.32, d: 0.18 },  // Sol5
+    { f: 1046.5, t: 0.48, d: 0.35 },  // Do6
+    // Accordo finale (Do+Mi+Sol insieme)
+    { f: 523.25, t: 0.72, d: 0.7 },
+    { f: 659.25, t: 0.72, d: 0.7 },
+    { f: 783.99, t: 0.72, d: 0.7 },
+  ];
+  notes.forEach(({ f, t, d }) => {
+    const osc  = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(f, ctx.currentTime + t);
+    gain.gain.setValueAtTime(0.22, ctx.currentTime + t);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + d);
+    osc.start(ctx.currentTime + t);
+    osc.stop(ctx.currentTime + t + d + 0.05);
+  });
+}
+
+function _launchConfetti() {
+  // Rimuovi canvas precedente se esiste
+  const old = document.getElementById('confetti-canvas');
+  if (old) old.remove();
+
+  const canvas = document.createElement('canvas');
+  canvas.id = 'confetti-canvas';
+  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:9999;';
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+
+  const colors = ['#e63946','#f4a261','#2a9d8f','#457b9d','#e9c46a','#8ecae6','#a8dadc','#f1faee'];
+  const N = 160;
+  const particles = Array.from({ length: N }, () => ({
+    x: Math.random() * canvas.width,
+    y: -10 - Math.random() * canvas.height * 0.5,
+    w: 7 + Math.random() * 7,
+    h: 4 + Math.random() * 4,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    rot: Math.random() * Math.PI * 2,
+    rotSpeed: (Math.random() - 0.5) * 0.15,
+    vx: (Math.random() - 0.5) * 2.5,
+    vy: 2.5 + Math.random() * 3.5,
+    alpha: 1
+  }));
+
+  const startTime = performance.now();
+  const duration  = 4800;
+
+  function draw(now) {
+    const elapsed = now - startTime;
+    const progress = elapsed / duration;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    let alive = false;
+    particles.forEach(p => {
+      p.x   += p.vx;
+      p.y   += p.vy;
+      p.rot += p.rotSpeed;
+      p.vy  += 0.06; // gravità
+      // Fade out nell'ultimo 30%
+      if (progress > 0.7) p.alpha = Math.max(0, 1 - (progress - 0.7) / 0.3);
+
+      if (p.y < canvas.height + 20) alive = true;
+
+      ctx.save();
+      ctx.globalAlpha = p.alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    });
+
+    if (elapsed < duration && alive) {
+      requestAnimationFrame(draw);
+    } else {
+      canvas.remove();
+    }
+  }
+  requestAnimationFrame(draw);
 }
 
 function renderBackupBar() {
@@ -1111,6 +1293,29 @@ function renderBackupBar() {
   if (diff === 0) el.textContent = 'Ultimo backup: oggi';
   else if (diff === 1) el.textContent = 'Ultimo backup: ieri';
   else el.textContent = 'Ultimo backup: ' + diff + ' giorni fa';
+}
+
+// ── Contatore partite non backuppate ──────────────────────────────────────────
+function _incUnbacked() {
+  const n = parseInt(localStorage.getItem('bUnbacked') || '0', 10) + 1;
+  localStorage.setItem('bUnbacked', String(n));
+}
+function _resetUnbacked() {
+  localStorage.removeItem('bUnbacked');
+}
+function _getUnbacked() {
+  return parseInt(localStorage.getItem('bUnbacked') || '0', 10);
+}
+function renderUnbackedBanner() {
+  const banner = document.getElementById('unbacked-banner');
+  if (!banner) return;
+  const n = _getUnbacked();
+  if (n === 0) { banner.style.display = 'none'; return; }
+  document.getElementById('ub-title').textContent =
+    n === 1 ? '1 partita non ancora backuppata' : n + ' partite non ancora backuppate';
+  document.getElementById('ub-desc').textContent =
+    'Fai un backup per non perdere i dati di questa sessione.';
+  banner.style.display = '';
 }
 
 function doBackup() {
@@ -1137,7 +1342,9 @@ function doBackup() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     localStorage.setItem('bBackup', new Date().toISOString());
+    _resetUnbacked();
     renderBackupBar();
+    renderUnbackedBanner();
   } catch(e) {
     alert('Errore durante l\'esportazione: ' + e.message);
   }
@@ -1235,6 +1442,7 @@ function esc(s) {
 }
 
 function renderHome() {
+  renderUnbackedBanner();
   const el = document.getElementById('home-active-game');
   if (!el) return;
   if (!G) { el.style.display = 'none'; el.innerHTML = ''; return; }
@@ -1973,6 +2181,15 @@ function _closeApp() {
 // ── Boot ──────────────────────────────────────────────────────────────────────
 load();
 renderHome();
+
+// beforeunload: prompt nativo su desktop se ci sono partite non backuppate
+window.addEventListener('beforeunload', function(e) {
+  if (_getUnbacked() > 0) {
+    e.preventDefault();
+    // I browser moderni ignorano il messaggio custom, mostrano il proprio testo
+    e.returnValue = '';
+  }
+});
 </script>
 
 <script>
