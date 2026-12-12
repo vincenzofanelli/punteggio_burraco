@@ -750,6 +750,7 @@ function load() {
 function showV(id) {
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   document.getElementById('v-' + id).classList.add('active');
+  if (id === 'home') renderHome();   // aggiorna il riquadro "Partita in corso" a ogni ritorno
   window.scrollTo(0, 0);
 }
 
