@@ -414,12 +414,14 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
   <div id="home-active-game" style="display:none;margin-bottom:12px;"></div>
 
   <div class="home-tile-wrap mt8">
-    <button class="btn btn-p home-tile" onclick="goSetup()">+ Nuova partita</button>
+    <button class="btn btn-p home-tile" onclick="fsAutoRiconnetti(); goSetup();">+ Nuova partita</button>
     <button class="btn btn-s home-tile" onclick="showHistory()">📋 Storico partite</button>
   </div>
-  <div id="fs-card" class="card" style="display:none;margin-top:12px;"></div>
-  <div style="margin-top:120px;padding-top:16px;border-top:1px solid var(--border);">
-    <button id="btn-utility" class="btn btn-s btn-full" style="font-size:.82rem;opacity:.7;">🔄 Aggiorna app</button>
+  <div style="margin-top:160px;">
+    <div id="fs-card" class="card" style="display:none;"></div>
+    <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border);">
+      <button id="btn-utility" class="btn btn-s btn-full" style="font-size:.82rem;opacity:.7;">App</button>
+    </div>
   </div>
 </div>
 
@@ -2319,6 +2321,12 @@ async function fsRiconnetti() {
   }
 }
 
+// Chiamata dal tocco su "Nuova partita": il permesso si può chiedere solo dopo un gesto dell'utente.
+// Deve restare la prima istruzione eseguita nel gestore del tocco (nessun await prima).
+function fsAutoRiconnetti() {
+  if (_fh && _fsState === 'reconnect') fsRiconnetti();
+}
+
 async function fsScollega() {
   if (!confirm('Scollegare il file? Il file resta sul telefono ma non viene più aggiornato.')) return;
   try { await _fsPut(null); } catch (e) {}
@@ -2411,7 +2419,7 @@ function setUtility(mode, localV, remoteV) {
       setTimeout(() => setUtility('ok'), 3000);
       break;
     default:
-      btn.textContent = '🔄 Aggiorna app' + (localV ? ' · v' + localV : '');
+      btn.textContent = 'App' + (localV ? ' v' + localV : '');
       btn.onclick = aggiornaApp;
       btn.classList.add('btn-s');
   }
