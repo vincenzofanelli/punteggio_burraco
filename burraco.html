@@ -417,6 +417,7 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
     <button class="btn btn-p home-tile" onclick="goSetup()">+ Nuova partita</button>
     <button class="btn btn-s home-tile" onclick="showHistory()">📋 Storico partite</button>
   </div>
+  <div id="fs-card" class="card" style="display:none;margin-top:12px;"></div>
   <div style="margin-top:120px;padding-top:16px;border-top:1px solid var(--border);">
     <button id="btn-utility" class="btn btn-s btn-full" style="font-size:.82rem;opacity:.7;">🔄 Aggiorna app</button>
   </div>
@@ -448,7 +449,8 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
           <button class="on" data-v="1" onclick="setPl(1)">2</button>
           <button data-v="2" onclick="setPl(2)">4</button>
           <button data-v="3" onclick="setPl(3)">6</button>
-          <button data-v="4" onclick="setPl(4)">8</button>
+          <!-- 8 giocatori: nascosto dalla maschera, logica mantenuta nel codice
+          <button data-v="4" onclick="setPl(4)">8</button> -->
         </div>
       </div>
     </div>
@@ -728,6 +730,7 @@ function save() {
     localStorage.setItem('bG', JSON.stringify(G));
     localStorage.setItem('bH', JSON.stringify(H));
   } catch(e) {}
+  _fsSaveSoon();
 }
 
 function load() {
@@ -2190,9 +2193,183 @@ function _closeApp() {
   }
 }
 
+// ── Salvataggio automatico su file (File System Access API) ──────────────────
+// localStorage resta la copia principale; il file è uno specchio riscritto a ogni save().
+// Se l'API non esiste (o il permesso manca) l'app funziona come prima.
+const FS_OK = ('showSaveFilePicker' in window) && ('indexedDB' in window);
+let _fh = null;            // FileSystemFileHandle
+let _fsState = 'off';      // off | ok | reconnect | error
+let _fsLast = null;        // data ultimo salvataggio riuscito
+let _fsErr = '';
+let _fsTimer = null, _fsBusy = false, _fsDirty = false;
+
+function _fsDb() {
+  return new Promise((ok, ko) => {
+    const r = indexedDB.open('burraco-fs', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('k');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ko(r.error);
+  });
+}
+async function _fsPut(h) {
+  const d = await _fsDb();
+  return new Promise((ok, ko) => {
+    const t = d.transaction('k', 'readwrite');
+    if (h) t.objectStore('k').put(h, 'h'); else t.objectStore('k').delete('h');
+    t.oncomplete = ok; t.onerror = () => ko(t.error);
+  });
+}
+async function _fsGet() {
+  const d = await _fsDb();
+  return new Promise((ok, ko) => {
+    const r = d.transaction('k').objectStore('k').get('h');
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  });
+}
+
+function _fsPayload() {
+  return JSON.stringify({
+    bG: localStorage.getItem('bG'),
+    bH: localStorage.getItem('bH'),
+    bNames: localStorage.getItem('bNames')
+  }, null, 2);
+}
+function _fsLocalHasData() {
+  return !!(localStorage.getItem('bH') || localStorage.getItem('bG'));
+}
+
+async function _fsWrite() {
+  if (!_fh) return;
+  if (!_fsLocalHasData()) return;            // mai sovrascrivere il file con una copia vuota
+  if (_fsBusy) { _fsDirty = true; return; }
+  _fsBusy = true;
+  try {
+    const w = await _fh.createWritable();
+    await w.write(_fsPayload());
+    await w.close();
+    _fsLast = new Date(); _fsState = 'ok'; _fsErr = '';
+    localStorage.setItem('bBackup', _fsLast.toISOString());
+    _resetUnbacked();
+    renderBackupBar();
+    renderUnbackedBanner();
+  } catch (e) {
+    _fsErr = e.name || 'errore';
+    _fsState = (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'reconnect' : 'error';
+  }
+  _fsBusy = false;
+  renderFsStatus();
+  if (_fsDirty) { _fsDirty = false; _fsWrite(); }
+}
+
+function _fsSaveSoon() {
+  if (!_fh || _fsState === 'reconnect') return;
+  clearTimeout(_fsTimer);
+  _fsTimer = setTimeout(_fsWrite, 400);
+}
+
+async function _fsRestore(h, data) {
+  await _fsPut(h);
+  ['bG', 'bH', 'bNames'].forEach(k => {
+    if (data[k] !== null && data[k] !== undefined) localStorage.setItem(k, data[k]);
+    else localStorage.removeItem(k);
+  });
+  _resetUnbacked();
+  location.reload();
+}
+
+async function fsCollega() {
+  try {
+    const h = await showSaveFilePicker({
+      suggestedName: 'burraco-dati.json',
+      types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }]
+    });
+    // Se il file esiste già con dei dati, non sovrascriverlo alla cieca
+    let fileData = null;
+    try { fileData = JSON.parse(await (await h.getFile()).text()); } catch (e) {}
+    const fileHas = fileData && (fileData.bH || fileData.bG);
+    if (fileHas) {
+      if (!_fsLocalHasData()) {
+        if (confirm('Il file contiene già delle partite. Vuoi ripristinarle?')) { await _fsRestore(h, fileData); return; }
+      } else if (fileData.bH !== localStorage.getItem('bH') || fileData.bG !== localStorage.getItem('bG')) {
+        if (confirm('Il file contiene dati diversi da quelli del telefono.\n\nOK = ripristina i dati dal file (sostituisce quelli del telefono)\nAnnulla = sostituisci il file con i dati del telefono')) {
+          await _fsRestore(h, fileData); return;
+        }
+      }
+    }
+    _fh = h; _fsState = 'ok';
+    await _fsPut(h);
+    await _fsWrite();
+    renderFsStatus();
+  } catch (e) {
+    if (e.name !== 'AbortError') alert('Impossibile collegare il file: ' + (e.message || e.name));
+  }
+}
+
+async function fsRiconnetti() {
+  if (!_fh) return;
+  try {
+    const p = await _fh.requestPermission({ mode: 'readwrite' });
+    if (p !== 'granted') return;
+    _fsState = 'ok';
+    await _fsWrite();
+    renderFsStatus();
+  } catch (e) {
+    _fsErr = e.name || 'errore'; _fsState = 'error'; renderFsStatus();
+  }
+}
+
+async function fsScollega() {
+  if (!confirm('Scollegare il file? Il file resta sul telefono ma non viene più aggiornato.')) return;
+  try { await _fsPut(null); } catch (e) {}
+  _fh = null; _fsState = 'off'; _fsLast = null;
+  renderFsStatus();
+}
+
+async function fsInit() {
+  if (!FS_OK) { renderFsStatus(); return; }
+  try {
+    const h = await _fsGet();
+    if (h) {
+      _fh = h;
+      const p = await h.queryPermission({ mode: 'readwrite' });
+      _fsState = (p === 'granted') ? 'ok' : 'reconnect';
+      if (_fsState === 'ok') _fsWrite();
+    }
+  } catch (e) { _fh = null; _fsState = 'off'; }
+  renderFsStatus();
+}
+
+function renderFsStatus() {
+  const el = document.getElementById('fs-card');
+  if (!el) return;
+  if (!FS_OK) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  const T = 'font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--fg-2);margin-bottom:6px;';
+  const S = 'font-size:.82rem;color:var(--fg-2);margin-bottom:10px;';
+  const hhmm = _fsLast ? _fsLast.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
+  if (_fsState === 'off') {
+    el.innerHTML = `<div style="${T}">💾 Salvataggio automatico su file</div>
+      <div style="${S}">Non collegato. Scegli un file: verrà aggiornato da solo a ogni mano.</div>
+      <button class="btn btn-s btn-full btn-sm" onclick="fsCollega()">Collega file</button>`;
+  } else if (_fsState === 'ok') {
+    el.innerHTML = `<div style="${T}">💾 Salvataggio automatico su file</div>
+      <div style="${S}">${esc(_fh ? _fh.name : '')} · ${hhmm ? 'salvato alle ' + hhmm : 'collegato'}</div>
+      <button class="btn btn-s btn-full btn-sm" onclick="fsScollega()">Scollega</button>`;
+  } else if (_fsState === 'reconnect') {
+    el.innerHTML = `<div style="${T}color:var(--warn);">💾 File da riconnettere</div>
+      <div style="${S}">Serve un tocco per riattivare il salvataggio su ${esc(_fh ? _fh.name : 'file')}.</div>
+      <button class="btn btn-p btn-full btn-sm" onclick="fsRiconnetti()">Riconnetti file</button>`;
+  } else {
+    el.innerHTML = `<div style="${T}color:var(--b);">💾 Errore salvataggio su file</div>
+      <div style="${S}">${esc(_fsErr)}</div>
+      <button class="btn btn-p btn-full btn-sm" onclick="fsRiconnetti()">Riprova</button>`;
+  }
+}
+
 // ── Boot ──────────────────────────────────────────────────────────────────────
 load();
 renderHome();
+fsInit();
 
 // beforeunload: prompt nativo su desktop se ci sono partite non backuppate
 window.addEventListener('beforeunload', function(e) {
