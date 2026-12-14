@@ -571,6 +571,7 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
   </div>
 
   <button class="btn btn-p btn-full mt12" onclick="openAddHand()">+ Aggiungi smazzata</button>
+  <button class="btn btn-s btn-full" style="margin-top:8px;" onclick="openAssai()">🏁 Chiudi con assai</button>
 
   <div class="card mt12">
     <div class="hand-hdr">
@@ -651,7 +652,10 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
         </div>
         <div class="field">
           <label>Punti carte</label>
-          <input type="number" id="m-ca" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()">
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="m-ca" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()" style="flex:1;min-width:0;">
+            <button type="button" class="btn btn-s" tabindex="-1" title="Cambia segno" onpointerdown="event.preventDefault()" onclick="flipSign('m-ca')" style="flex-shrink:0;padding:0 12px;">±</button>
+          </div>
         </div>
         <div class="hand-total-row">
           <span class="label">Totale</span>
@@ -670,7 +674,10 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
         </div>
         <div class="field">
           <label>Punti carte</label>
-          <input type="number" id="m-cb" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()">
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="m-cb" inputmode="numeric" placeholder="0" step="5" oninput="updTotal()" style="flex:1;min-width:0;">
+            <button type="button" class="btn btn-s" tabindex="-1" title="Cambia segno" onpointerdown="event.preventDefault()" onclick="flipSign('m-cb')" style="flex-shrink:0;padding:0 12px;">±</button>
+          </div>
         </div>
         <div class="hand-total-row">
           <span class="label">Totale</span>
@@ -700,6 +707,20 @@ hr { border: none; border-top: 1px solid var(--border); margin-block: 14px; }
   </div>
 </div>
 
+<div id="m-assai" class="overlay" hidden>
+  <div class="modal">
+    <h2>Chiusura con assai</h2>
+    <p style="color:var(--fg-2);margin:12px 0;font-size:.9375rem;">
+      Quale squadra ha chiuso? La partita finisce subito: l'ultima mano non viene contata e il risultato è registrato come «assai» (VP 20–0).
+    </p>
+    <div class="stack gap8">
+      <button class="btn btn-p btn-full" id="assai-a" onclick="doAssai('A')"></button>
+      <button class="btn btn-full" id="assai-b" onclick="doAssai('B')" style="background:var(--b);color:#fff;border:none;"></button>
+      <button class="btn btn-s btn-full" onclick="closeAssai()">Annulla</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // ── VP table ──────────────────────────────────────────────────────────────────
 const VP = [
@@ -715,6 +736,13 @@ const VP = [
   [1500, 19,  1],
   [Infinity, 20, 0]
 ];
+
+// VP della partita g: se chiusa con "assai" vale il massimo (20-0) per la squadra scelta
+function vpFor(g) {
+  if (g.assai === 'A') return [20, 0];
+  if (g.assai === 'B') return [0, 20];
+  return calcVP(g.totA, g.totB);
+}
 
 function calcVP(sA, sB) {
   const d = Math.abs(sA - sB);
@@ -1003,6 +1031,16 @@ function openEditHand(idx) {
 
 function closeHand() { document.getElementById('m-hand').hidden = true; }
 
+// Cambia segno al valore del campo (per iPhone, dove il tastierino numerico non ha il "−").
+// Si digita prima il numero, poi si tocca ±. Con campo vuoto o a zero non fa nulla.
+function flipSign(id) {
+  const el = document.getElementById(id);
+  const v = parseInt(el.value);
+  if (isNaN(v) || v === 0) return;
+  el.value = -v;
+  updTotal();
+}
+
 function updTotal() {
   const bA = parseInt(document.getElementById('m-ba').value) || 0;
   const cA = parseInt(document.getElementById('m-ca').value) || 0;
@@ -1038,6 +1076,7 @@ function submitHand() {
   if (errors.length) { alert(errors.join('\n')); return; }
 
   const a = bA + cA, b = bB + cB;
+  G.assai = null;   // se si aggiunge o modifica una mano, la chiusura "assai" decade
 
   if (editHandIdx >= 0) {
     // Modifica smazzata esistente: ricalcola i totali sottraendo i vecchi valori
@@ -1069,11 +1108,30 @@ function submitHand() {
   if (ended) setTimeout(endGame, 250);
 }
 
+// ── Chiusura con "assai" ──────────────────────────────────────────────────────
+function openAssai() {
+  if (!G) return;
+  document.getElementById('assai-a').textContent = G.nA;
+  document.getElementById('assai-b').textContent = G.nB;
+  document.getElementById('m-assai').hidden = false;
+}
+function closeAssai() { document.getElementById('m-assai').hidden = true; }
+function doAssai(team) {
+  if (!G) return;
+  const nome = team === 'A' ? G.nA : G.nB;
+  if (!confirm('Chiudere la partita con «assai» a favore di ' + nome + '?')) return;
+  closeAssai();
+  G.assai = team;
+  save();
+  endGame();
+}
+
 // ── End game ──────────────────────────────────────────────────────────────────
 function endGame() {
-  const [vA, vB] = calcVP(G.totA, G.totB);
+  const [vA, vB] = vpFor(G);
   const diff = Math.abs(G.totA - G.totB);
-  const wA = G.totA > G.totB, wB = G.totB > G.totA;
+  const wA = G.assai ? G.assai === 'A' : G.totA > G.totB;
+  const wB = G.assai ? G.assai === 'B' : G.totB > G.totA;
 
   document.getElementById('r-na').textContent = G.nA;
   document.getElementById('r-nb').textContent = G.nB;
@@ -1082,8 +1140,8 @@ function endGame() {
   document.getElementById('r-wa').textContent = wA ? 'Vincitore' : (!wB ? 'Pari' : '');
   document.getElementById('r-wb').textContent = wB ? 'Vincitore' : (!wA ? 'Pari' : '');
   document.getElementById('r-diff').textContent = fmt(diff);
-  document.getElementById('vp-a').textContent = vA;
-  document.getElementById('vp-b').textContent = vB;
+  document.getElementById('vp-a').textContent = G.assai ? (G.assai === 'A' ? 'assai' : '–') : vA;
+  document.getElementById('vp-b').textContent = G.assai ? (G.assai === 'B' ? 'assai' : '–') : vB;
   document.getElementById('vp-na').textContent = G.nA;
   document.getElementById('vp-nb').textContent = G.nB;
 
@@ -1116,7 +1174,7 @@ function trimHistory() {
 }
 
 function finishGame() {
-  const [vA, vB] = calcVP(G.totA, G.totB);
+  const [vA, vB] = vpFor(G);
   H.unshift({
     startedAt: G.startedAt,
     date: new Date().toISOString(),
@@ -1131,6 +1189,7 @@ function finishGame() {
     hands: G.hands,
     tA: G.totA, tB: G.totB,
     vpA: vA, vpB: vB,
+    assai: G.assai || null,
     n: G.hands.length
   });
   trimHistory();
@@ -1145,7 +1204,7 @@ function finishGame() {
 function startRematch() {
   if (!G) return;
   // Salva la partita corrente nello storico (come finishGame)
-  const [vA, vB] = calcVP(G.totA, G.totB);
+  const [vA, vB] = vpFor(G);
   H.unshift({
     startedAt: G.startedAt,
     date: new Date().toISOString(),
@@ -1160,6 +1219,7 @@ function startRematch() {
     hands: G.hands,
     tA: G.totA, tB: G.totB,
     vpA: vA, vpB: vB,
+    assai: G.assai || null,
     n: G.hands.length
   });
   trimHistory();
@@ -1508,7 +1568,8 @@ function renderHistory() {
     const d  = new Date(r.date);
     const ds = d.toLocaleDateString('it-IT', { day:'2-digit', month:'2-digit', year:'2-digit' });
     const ts = d.toLocaleTimeString('it-IT', { hour:'2-digit', minute:'2-digit' });
-    const wA = r.tA > r.tB, wB = r.tB > r.tA;
+    const wA = r.assai ? r.assai === 'A' : r.tA > r.tB;
+    const wB = r.assai ? r.assai === 'B' : r.tB > r.tA;
     const isSuspended = !!r.suspended;
 
     const dealerName = (r.players && r.players.length && r.dealer != null)
@@ -1525,7 +1586,7 @@ function renderHistory() {
         ${isSuspended
           ? '<span style="background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-bdr);border-radius:4px;padding:1px 6px;font-size:.65rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;">Sospesa</span>'
           : ''}
-        <span>${esc(ds)} ${esc(ts)} · ${r.n} smazzate${!isSuspended ? ' · VP ' + r.vpA + '–' + r.vpB : ''}${dealerName ? ' · 👑 ' + esc(dealerName) : ''}</span>
+        <span>${esc(ds)} ${esc(ts)} · ${r.n} smazzate${!isSuspended ? (r.assai ? ' · assai' : ' · VP ' + r.vpA + '–' + r.vpB) : ''}${dealerName ? ' · 👑 ' + esc(dealerName) : ''}</span>
       </div>
       <div class="hist-scores" style="margin-top:4px;padding-right:32px;">
         <span class="num" style="color:var(--a);">${fmt(r.tA)}</span>
