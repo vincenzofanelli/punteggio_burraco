@@ -102,9 +102,13 @@ body {
 #backup-bar-label strong { display: block; font-size: .75rem; color: var(--fg-2); }
 #backup-bar-btn {
   flex-shrink: 0; padding: 6px 14px; font-size: .8rem; font-weight: 600;
-  border-radius: var(--radius-s); border: 1.5px solid var(--warn-bdr);
-  background: var(--warn-bg); color: var(--warn); cursor: pointer;
+  border-radius: var(--radius-s); border: 1.5px solid var(--border);
+  background: var(--surface-2); color: var(--fg-2); cursor: pointer;
   white-space: nowrap;
+}
+/* giallo solo se ci sono partite concluse non ancora salvate */
+#backup-bar-btn.pending {
+  border-color: var(--warn-bdr); background: var(--warn-bg); color: var(--warn);
 }
 #restore-bar-btn {
   flex-shrink: 0; padding: 6px 14px; font-size: .8rem; font-weight: 600;
@@ -1377,14 +1381,22 @@ function renderBackupBar() {
 function _incUnbacked() {
   const n = parseInt(localStorage.getItem('bUnbacked') || '0', 10) + 1;
   localStorage.setItem('bUnbacked', String(n));
+  renderBackupBtn();
 }
 function _resetUnbacked() {
   localStorage.removeItem('bUnbacked');
+  renderBackupBtn();
+}
+// Il pulsante "Salva storico partite" è giallo solo se ci sono partite non ancora salvate
+function renderBackupBtn() {
+  const b = document.getElementById('backup-bar-btn');
+  if (b) b.classList.toggle('pending', _getUnbacked() > 0);
 }
 function _getUnbacked() {
   return parseInt(localStorage.getItem('bUnbacked') || '0', 10);
 }
 function renderUnbackedBanner() {
+  renderBackupBtn();
   const banner = document.getElementById('unbacked-banner');
   if (!banner) return;
   const n = _getUnbacked();
@@ -2259,12 +2271,19 @@ function _closeApp() {
 
 // ── Salvataggio automatico su file (File System Access API) ──────────────────
 // localStorage resta la copia principale; il file è uno specchio riscritto a ogni save().
-// Se l'API non esiste (o il permesso manca) l'app funziona come prima.
+// REGOLE DI SICUREZZA:
+//  1) non si scrive mai sul file se l'app non ha nessuna partita;
+//  2) dopo ogni (ri)collegamento si confrontano file e app: se il file contiene più
+//     partite dell'app l'app NON scrive e chiede cosa fare (stato 'conflict');
+//  3) un file esistente si collega con il selettore "apri", che non lo svuota.
 const FS_OK = ('showSaveFilePicker' in window) && ('indexedDB' in window);
+const FS_TYPES = [{ description: 'JSON', accept: { 'application/json': ['.json'] } }];
 let _fh = null;            // FileSystemFileHandle
-let _fsState = 'off';      // off | ok | reconnect | error
+let _fsState = 'off';      // off | ok | reconnect | error | conflict
 let _fsLast = null;        // data ultimo salvataggio riuscito
 let _fsErr = '';
+let _fsChecked = false;    // true solo dopo il confronto file/app
+let _fsConf = null;        // { nFile, nLoc, data } in caso di conflitto
 let _fsTimer = null, _fsBusy = false, _fsDirty = false;
 
 function _fsDb() {
@@ -2298,13 +2317,21 @@ function _fsPayload() {
     bNames: localStorage.getItem('bNames')
   }, null, 2);
 }
-function _fsLocalHasData() {
-  return !!(localStorage.getItem('bH') || localStorage.getItem('bG'));
+
+// Numero di partite: quelle nello storico + l'eventuale partita in corso.
+// Nota: save() scrive "[]" e "null" quando non c'è nulla, quindi non basta controllare che esistano.
+function _fsCount(bH, bG) {
+  let n = 0;
+  try { const a = JSON.parse(bH || '[]'); if (Array.isArray(a)) n += a.length; } catch (e) {}
+  if (bG && bG !== 'null') n += 1;
+  return n;
 }
+function _fsLocalCount() { return _fsCount(localStorage.getItem('bH'), localStorage.getItem('bG')); }
+function _fsFileCount(d) { return d ? _fsCount(d.bH, d.bG) : 0; }
 
 async function _fsWrite() {
-  if (!_fh) return;
-  if (!_fsLocalHasData()) return;            // mai sovrascrivere il file con una copia vuota
+  if (!_fh || !_fsChecked) return;
+  if (_fsLocalCount() === 0) return;         // mai scrivere uno stato vuoto sul file
   if (_fsBusy) { _fsDirty = true; return; }
   _fsBusy = true;
   try {
@@ -2326,9 +2353,34 @@ async function _fsWrite() {
 }
 
 function _fsSaveSoon() {
-  if (!_fh || _fsState === 'reconnect') return;
+  if (!_fh || !_fsChecked || _fsState === 'reconnect' || _fsState === 'conflict') return;
   clearTimeout(_fsTimer);
   _fsTimer = setTimeout(_fsWrite, 400);
+}
+
+// Confronta file e app. Se il file ha più partite dell'app, NON si scrive e si chiede.
+async function _fsSync() {
+  if (!_fh) return;
+  try {
+    const text = await (await _fh.getFile()).text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) {}
+    if (text.trim() && !data) {                       // file non vuoto ma illeggibile: non toccarlo
+      _fsChecked = false; _fsErr = 'file non leggibile'; _fsState = 'error';
+      renderFsStatus(); return;
+    }
+    const nFile = _fsFileCount(data), nLoc = _fsLocalCount();
+    if (nFile > nLoc) {
+      _fsChecked = false; _fsState = 'conflict'; _fsConf = { nFile, nLoc, data };
+      renderFsStatus(); return;
+    }
+    _fsChecked = true; _fsState = 'ok'; _fsConf = null; _fsErr = '';
+    await _fsWrite();
+  } catch (e) {
+    _fsErr = e.name || 'errore';
+    _fsState = (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'reconnect' : 'error';
+  }
+  renderFsStatus();
 }
 
 async function _fsRestore(h, data) {
@@ -2341,27 +2393,37 @@ async function _fsRestore(h, data) {
   location.reload();
 }
 
-async function fsCollega() {
+// esistente = false: crea un file nuovo; true: collega un file già esistente (senza svuotarlo)
+async function fsCollega(esistente) {
   try {
-    const h = await showSaveFilePicker({
-      suggestedName: 'burraco-dati.json',
-      types: [{ description: 'JSON', accept: { 'application/json': ['.json'] } }]
-    });
-    // Se il file esiste già con dei dati, non sovrascriverlo alla cieca
-    let fileData = null;
-    try { fileData = JSON.parse(await (await h.getFile()).text()); } catch (e) {}
-    const fileHas = fileData && (fileData.bH || fileData.bG);
-    if (fileHas) {
-      if (!_fsLocalHasData()) {
-        if (confirm('Il file contiene già delle partite. Vuoi ripristinarle?')) { await _fsRestore(h, fileData); return; }
-      } else if (fileData.bH !== localStorage.getItem('bH') || fileData.bG !== localStorage.getItem('bG')) {
-        if (confirm('Il file contiene dati diversi da quelli del telefono.\n\nOK = ripristina i dati dal file (sostituisce quelli del telefono)\nAnnulla = sostituisci il file con i dati del telefono')) {
-          await _fsRestore(h, fileData); return;
-        }
-      }
+    let h;
+    if (esistente) {
+      if (!('showOpenFilePicker' in window)) { alert('Questo browser non permette di collegare un file esistente.'); return; }
+      [h] = await showOpenFilePicker({ types: FS_TYPES, multiple: false });
+    } else {
+      h = await showSaveFilePicker({ suggestedName: 'burraco-dati.json', types: FS_TYPES });
     }
-    _fh = h; _fsState = 'ok';
+    const text = await (await h.getFile()).text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) {}
+    if (text.trim() && !data) {
+      alert('Il file scelto non è un file dati del Burraco. Non è stato collegato né modificato.');
+      return;
+    }
+    const nFile = _fsFileCount(data), nLoc = _fsLocalCount();
+    if (nFile > 0 && nFile > nLoc) {
+      if (confirm('Il file contiene ' + nFile + ' partite, l\'app ' + nLoc + '.\n\nOK = ripristina le partite dal file' +
+                  (nLoc ? ' (sostituisce le ' + nLoc + ' dell\'app)' : '') + '\nAnnulla = non collegare')) {
+        await _fsRestore(h, data);
+      }
+      return;
+    }
+    if (nFile > 0 && nFile <= nLoc) {
+      if (!confirm('Il file contiene ' + nFile + ' partite, l\'app ' + nLoc + '.\n\nOK = collega e aggiorna il file con quelle dell\'app\nAnnulla = non collegare')) return;
+    }
+    _fh = h;
     await _fsPut(h);
+    _fsChecked = true; _fsState = 'ok'; _fsConf = null;
     await _fsWrite();
     renderFsStatus();
   } catch (e) {
@@ -2374,9 +2436,8 @@ async function fsRiconnetti() {
   try {
     const p = await _fh.requestPermission({ mode: 'readwrite' });
     if (p !== 'granted') return;
-    _fsState = 'ok';
-    await _fsWrite();
-    renderFsStatus();
+    _fsChecked = false;
+    await _fsSync();
   } catch (e) {
     _fsErr = e.name || 'errore'; _fsState = 'error'; renderFsStatus();
   }
@@ -2388,10 +2449,26 @@ function fsAutoRiconnetti() {
   if (_fh && _fsState === 'reconnect') fsRiconnetti();
 }
 
+async function fsRipristinaDaFile() {
+  if (!_fsConf) return;
+  const { nFile, nLoc, data } = _fsConf;
+  if (!confirm('Ripristinare ' + nFile + ' partite dal file?' + (nLoc ? '\nLe ' + nLoc + ' dell\'app verranno sostituite.' : ''))) return;
+  await _fsRestore(_fh, data);
+}
+
+async function fsSovrascriviFile() {
+  if (!_fsConf || _fsConf.nLoc === 0) return;
+  const { nFile, nLoc } = _fsConf;
+  if (!confirm('Sovrascrivere il file con le ' + nLoc + ' partite dell\'app?\nLe ' + nFile + ' partite del file andranno perse.')) return;
+  _fsChecked = true; _fsState = 'ok'; _fsConf = null;
+  await _fsWrite();
+  renderFsStatus();
+}
+
 async function fsScollega() {
   if (!confirm('Scollegare il file? Il file resta sul telefono ma non viene più aggiornato.')) return;
   try { await _fsPut(null); } catch (e) {}
-  _fh = null; _fsState = 'off'; _fsLast = null;
+  _fh = null; _fsState = 'off'; _fsLast = null; _fsChecked = false; _fsConf = null;
   renderFsStatus();
 }
 
@@ -2402,8 +2479,8 @@ async function fsInit() {
     if (h) {
       _fh = h;
       const p = await h.queryPermission({ mode: 'readwrite' });
-      _fsState = (p === 'granted') ? 'ok' : 'reconnect';
-      if (_fsState === 'ok') _fsWrite();
+      if (p === 'granted') { _fsState = 'ok'; await _fsSync(); return; }
+      _fsState = 'reconnect';
     }
   } catch (e) { _fh = null; _fsState = 'off'; }
   renderFsStatus();
@@ -2419,16 +2496,26 @@ function renderFsStatus() {
   const hhmm = _fsLast ? _fsLast.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : null;
   if (_fsState === 'off') {
     el.innerHTML = `<div style="${T}">💾 Salvataggio automatico su file</div>
-      <div style="${S}">Non collegato. Scegli un file: verrà aggiornato da solo a ogni mano.</div>
-      <button class="btn btn-s btn-full btn-sm" onclick="fsCollega()">Collega file</button>`;
+      <div style="${S}">Non collegato. Scegli il file dei dati (burraco-dati.json): non viene svuotato e si aggiorna da solo a ogni mano.</div>
+      <button class="btn btn-s btn-full btn-sm" onclick="fsCollega(true)">Carica file da backup</button>`;
   } else if (_fsState === 'ok') {
     el.innerHTML = `<div style="${T}">💾 Salvataggio automatico su file</div>
       <div style="${S}">${esc(_fh ? _fh.name : '')} · ${hhmm ? 'salvato alle ' + hhmm : 'collegato'}</div>
-      <button class="btn btn-s btn-full btn-sm" onclick="fsScollega()">Scollega</button>`;
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-s btn-sm" style="flex:1;" onclick="fsCollega(true)">Cambia file da backup</button>
+        <button class="btn btn-s btn-sm" style="flex:1;" onclick="fsScollega()">Scollega</button>
+      </div>`;
   } else if (_fsState === 'reconnect') {
     el.innerHTML = `<div style="${T}color:var(--warn);">💾 File da riconnettere</div>
       <div style="${S}">Serve un tocco per riattivare il salvataggio su ${esc(_fh ? _fh.name : 'file')}.</div>
       <button class="btn btn-p btn-full btn-sm" onclick="fsRiconnetti()">Riconnetti file</button>`;
+  } else if (_fsState === 'conflict' && _fsConf) {
+    el.innerHTML = `<div style="${T}color:var(--warn);">💾 File e app non coincidono</div>
+      <div style="${S}">Il file ha ${_fsConf.nFile} partite, l'app ${_fsConf.nLoc}. Il salvataggio è fermo: non è stato toccato niente.</div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-p btn-sm" style="flex:1;" onclick="fsRipristinaDaFile()">Ripristina dal file</button>
+        ${_fsConf.nLoc > 0 ? '<button class="btn btn-s btn-sm" style="flex:1;" onclick="fsSovrascriviFile()">Sovrascrivi il file</button>' : ''}
+      </div>`;
   } else {
     el.innerHTML = `<div style="${T}color:var(--b);">💾 Errore salvataggio su file</div>
       <div style="${S}">${esc(_fsErr)}</div>
@@ -2616,7 +2703,8 @@ function handleRestoreFile(input) {
 }
 
 // setUtility('ok') viene chiamato solo se checkAppVersion non trova aggiornamenti
-renderBackupBar();
+// La barra di backup è nel codice HTML dopo questo script: si aggiorna a pagina completata.
+document.addEventListener('DOMContentLoaded', () => { renderBackupBar(); renderBackupBtn(); });
 </script>
 
 <div id="backup-bar">
